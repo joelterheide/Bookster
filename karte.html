@@ -13,6 +13,7 @@
   <main class="seite" id="app"></main>
   <script src="data/books.js"></script>
   <script src="data/editionen.js"></script>
+  <script src="data/audio.js"></script>
   <script src="js/common.js"></script>
   <script>
   (function () {
@@ -56,7 +57,12 @@
 
     app.addEventListener("click", (e) => {
       const v = e.target.closest(".vorlese-knopf");
-      if (v) { Vorlesen.umschalten(v.dataset.v === "loesung" ? loesungText(book) : book.hinweis, v.dataset.v); return; }
+      if (v) {
+        const l = v.dataset.v === "loesung";
+        Vorlesen.umschalten(v.dataset.v, book, l ? "l" : "h", l ? loesungText(book) : book.hinweis);
+        if (!l) Vorlesen.vorladen(book, "l");
+        return;
+      }
       if (e.target.closest("#toggle")) { Vorlesen.stopp(); offen = !offen; animiert = false; render(); window.scrollTo(0, 0); return; }
       if (e.target.closest("#zeigen")) { textOffen = true; render(); }
     });

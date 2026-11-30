@@ -123,41 +123,92 @@
     (() => { try { return JSON.parse(localStorage.getItem(EINST_KEY)) || {}; } catch (e) { return {}; } })());
   function setEinst(k, v) { einst[k] = v; try { localStorage.setItem(EINST_KEY, JSON.stringify(einst)); } catch (e) {} }
 
-  // ───── Vorlesen über die Sprachausgabe des Geräts ─────
+  // ───── Vorlesen ─────
+  // 1. Wahl: aufgenommene Stimme (audio/h/<id>.mp3, audio/l/<id>.mp3), passend zur Stimmung des Buchs.
+  // 2. Wahl: Sprachausgabe des Geräts, mit Tempo und Tonhöhe je nach Stimmung.
+  const KAT_STIMMUNG = { klassiker: "ruhig", deutsch: "ruhig", kinder: "heiter", fantasy: "episch",
+    krimi: "spannend", gegenwart: "ruhig", sachbuch: "sachlich" };
+  const GERAET_STIMMUNG = {
+    ruhig: { rate: 0.9, pitch: 1.0 }, heiter: { rate: 1.0, pitch: 1.08 }, episch: { rate: 0.88, pitch: 0.94 },
+    duester: { rate: 0.84, pitch: 0.86 }, spannend: { rate: 0.95, pitch: 0.95 }, sachlich: { rate: 0.96, pitch: 1.0 },
+  };
+  function stimmungVon(book) { return (book && (book.stimmung || KAT_STIMMUNG[book.kat])) || "ruhig"; }
+  const AUDIO = window.AUDIO || { h: {}, l: {} };
+  function audioUrl(book, art) {
+    const v = book && AUDIO[art] && AUDIO[art][book.id];
+    return v ? `audio/${art}/${book.id}.mp3?v=${v}` : null;
+  }
+
   const Vorlesen = (() => {
     const synth = "speechSynthesis" in window ? window.speechSynthesis : null;
+    const player = typeof Audio !== "undefined" ? new Audio() : null;
     let stimme = null;
-    let aktivId = null;           // was gerade gelesen wird (für den passenden Knopf)
+    let aktivId = null;           // was gerade läuft (für den passenden Knopf)
+    let laufNr = 0;               // verhindert, dass alte Aufnahmen spät noch Ereignisse auslösen
     const hoerer = new Set();
 
     function waehleStimme() {
       if (!synth) return;
       const de = synth.getVoices().filter((v) => (v.lang || "").toLowerCase().replace("_", "-").startsWith("de"));
-      const gut = /premium|enhanced|natural|neural|google|anna|helena|petra|markus|yannick|katja|conrad/i;
-      stimme = de.find((v) => gut.test(v.name) && /de-de/i.test(v.lang)) || de.find((v) => /de-de/i.test(v.lang)) || de[0] || null;
+      const punkte = (v) =>
+        (/natural|neural|online/i.test(v.name) ? 8 : 0) + (/premium|enhanced|erweitert|siri/i.test(v.name) ? 6 : 0) +
+        (/google/i.test(v.name) ? 4 : 0) + (/de-de/i.test(v.lang) ? 2 : 0) + (v.localService === false ? 1 : 0);
+      stimme = de.sort((a, b) => punkte(b) - punkte(a))[0] || null;
     }
     if (synth) { waehleStimme(); synth.addEventListener ? synth.addEventListener("voiceschanged", waehleStimme) : (synth.onvoiceschanged = waehleStimme); }
 
     function melde() { hoerer.forEach((f) => f(aktivId)); }
+    function fertig(id) { if (aktivId === id) { aktivId = null; melde(); } }
 
-    function sprich(text, id = "hinweis") {
-      if (!synth || !text) return false;
+    function geraet(text, id, st) {
+      if (!synth || !text) { fertig(id); return false; }
       synth.cancel();
       const u = new SpeechSynthesisUtterance(text);
+      const p = GERAET_STIMMUNG[st] || GERAET_STIMMUNG.ruhig;
       u.lang = "de-DE";
       if (stimme) u.voice = stimme;
-      u.rate = 0.95;
-      u.onstart = () => { aktivId = id; melde(); };
-      u.onend = u.onerror = () => { if (aktivId === id) { aktivId = null; melde(); } };
+      u.rate = p.rate; u.pitch = p.pitch;
+      const nr = laufNr;
+      u.onend = u.onerror = () => { if (nr === laufNr) fertig(id); };
       aktivId = id; melde();
       synth.speak(u);
       return true;
     }
-    function stopp() { if (synth) synth.cancel(); aktivId = null; melde(); }
-    function umschalten(text, id) { if (aktivId === id) { stopp(); return false; } return sprich(text, id); }
+
+    /** Spielt Hinweis ("h") oder Lösung ("l") eines Buchs. text dient als Ersatz für die Gerätestimme. */
+    function spiele(id, book, art, text) {
+      stopp(false);
+      const st = stimmungVon(book);
+      const url = audioUrl(book, art);
+      if (!url || !player) return geraet(text, id, st);
+      const nr = ++laufNr;
+      aktivId = id; melde();
+      player.onended = () => { if (nr === laufNr) fertig(id); };
+      player.onerror = () => { if (nr === laufNr) geraet(text, id, st); };
+      player.src = url;
+      const p = player.play();
+      if (p && p.catch) p.catch((e) => {
+        if (nr !== laufNr || (e && e.name === "AbortError")) return;
+        if (e && e.name === "NotAllowedError") fertig(id); else geraet(text, id, st);
+      });
+      return true;
+    }
+    function stopp(melden = true) {
+      laufNr++;
+      if (player) { player.onended = player.onerror = null; player.pause(); }
+      if (synth) synth.cancel();
+      aktivId = null;
+      if (melden) melde();
+    }
+    function umschalten(id, book, art, text) { if (aktivId === id) { stopp(); return false; } return spiele(id, book, art, text); }
+    /** Lädt eine Aufnahme schon einmal in den Browser-Cache. */
+    function vorladen(book, art) {
+      const url = audioUrl(book, art);
+      if (url && typeof Audio !== "undefined") { const a = new Audio(); a.preload = "auto"; a.src = url; }
+    }
 
     return {
-      geht: !!synth, sprich, stopp, umschalten,
+      geht: !!synth || !!player, spiele, stopp, umschalten, vorladen,
       get aktiv() { return aktivId; },
       beobachte(f) { hoerer.add(f); },
     };
@@ -186,10 +237,10 @@
     });
   });
 
-  function loesungText(book) { return `${book.titel}, von ${book.autor}. Erschienen ${book.jahr}.`; }
+  function loesungText(book) { return `${book.titel}. Erschienen ${book.jahr}.`; }
 
   window.Bookster = {
     BOOKS, BY_ID, look, esc, shuffle, katName, rueckenHTML, coverHTML, ladeCover,
-    EDITIONEN, edition, editionPool, editionInfo, einst, setEinst, Vorlesen, vorleseKnopfHTML, loesungText,
+    EDITIONEN, edition, editionPool, editionInfo, einst, setEinst, Vorlesen, vorleseKnopfHTML, loesungText, stimmungVon,
   };
 })();

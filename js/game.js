@@ -150,13 +150,22 @@
   }
 
   // ───────── Was gerade vorgelesen werden kann ─────────
-  function vorlesetext(welcher) {
+  function aktuellesBuch() {
     const r = route();
-    const book = r.a === "spiel" && S ? BY_ID.get(S.aktuell) : r.a === "analog" && A && A.aktuell ? BY_ID.get(A.aktuell) : null;
-    if (!book) return "";
-    if (welcher === "loesung") return loesungText(book);
-    if (r.a === "spiel" && S.modus === "leicht") return `${book.titel}, von ${book.autor}.`;
-    return book.hinweis;
+    if (r.a === "spiel" && S) return BY_ID.get(S.aktuell);
+    if (r.a === "analog" && A && A.aktuell) return BY_ID.get(A.aktuell);
+    return null;
+  }
+  function vorlesen(welcher, umschalten = false) {
+    const book = aktuellesBuch();
+    if (!book) return;
+    const r = route();
+    let art = "h", text = book.hinweis;
+    if (welcher === "loesung") { art = "l"; text = loesungText(book); }
+    else if (r.a === "spiel" && S.modus === "leicht") { art = "-"; text = `${book.titel}, von ${book.autor}.`; }
+    const f = umschalten ? Vorlesen.umschalten : Vorlesen.spiele;
+    f(welcher, book, art, text);
+    if (welcher === "hinweis") Vorlesen.vorladen(book, "l");
   }
 
   // ───────── Aktionen ─────────
@@ -182,11 +191,11 @@
     starten(_, el) { if (neuesSpiel(el.dataset.ed)) geh("#/spiel"); else nachUnten(); },
 
     // Vorlesen
-    vorlesen(_, el) { Vorlesen.umschalten(vorlesetext(el.dataset.v), el.dataset.v); return "ohne-render"; },
+    vorlesen(_, el) { vorlesen(el.dataset.v, true); return "ohne-render"; },
     "text-zeigen"() { ui.textOffen = true; },
 
     // Analog
-    aufdecken() { A.offen = true; Vorlesen.stopp(); },
+    aufdecken() { A.offen = true; Vorlesen.stopp(); ui.loesungDanach = true; },
     naechste() { analogZiehen(); nachOben(); },
     mischen() { analogNeu(A.ed); nachOben(); },
 
@@ -198,14 +207,14 @@
     einordnen() {
       if (S.platz == null) return;
       const kannEinspruch = S.spieler.some((p, i) => i !== S.dran && p.tokens >= 1);
-      if (kannEinspruch) S.phase = "einspruch"; else { aufloesen(); nachOben(); }
+      if (kannEinspruch) S.phase = "einspruch"; else { aufloesen(); nachOben(); ui.loesungDanach = true; }
     },
     ueberspringen() {
       const a = S.spieler[S.dran];
       if (a.tokens < 1) return;
       a.tokens -= 1; S.ablage.push(S.aktuell); ziehen();
     },
-    kaufen() { kaufen(); nachOben(); },
+    kaufen() { kaufen(); nachOben(); ui.loesungDanach = true; },
     zurueck() { S.phase = "zug"; },
     einspruch(i) { S.phase = "einspruch-platz"; S.wer = i; S.einspruchPlatz = null; },
     "einspruch-festlegen"() {
@@ -215,7 +224,7 @@
       S.phase = "einspruch"; S.wer = null; S.einspruchPlatz = null;
     },
     "einspruch-abbrechen"() { S.phase = "einspruch"; S.wer = null; S.einspruchPlatz = null; },
-    aufloesen() { aufloesen(); nachOben(); },
+    aufloesen() { aufloesen(); nachOben(); ui.loesungDanach = true; },
     bonus() {
       const a = S.spieler[S.dran];
       if (!S.bonus) { if (a.tokens < MAX_TOKENS) { a.tokens += 1; S.bonus = "plus"; } else S.bonus = "voll"; }
@@ -252,12 +261,17 @@
     const ergebnis = fn(el.dataset.i != null ? Number(el.dataset.i) : undefined, el);
     speichern();
     if (ergebnis !== "ohne-render") render();
-    // Im selben Klick vorlesen, sonst blockieren manche Browser die Sprachausgabe
+    // Im selben Klick vorlesen, sonst blockieren manche Browser die Wiedergabe
+    if (ui.loesungDanach) {
+      ui.loesungDanach = false;
+      if (einst.autoVorlesen) vorlesen("loesung");
+    }
     if (ui.vorlesenDanach) {
       ui.vorlesenDanach = false;
       const r = route();
       const bereit = (r.a === "analog" && A && A.aktuell && !A.offen) || (r.a === "spiel" && S && S.phase === "zug");
-      if (bereit && einst.autoVorlesen) Vorlesen.sprich(vorlesetext("hinweis"), "hinweis");
+      if (bereit && einst.autoVorlesen) vorlesen("hinweis");
+      else if (bereit) Vorlesen.vorladen(aktuellesBuch(), "l");
     }
   });
   document.addEventListener("input", (ev) => {
@@ -343,7 +357,7 @@
   function tonEinstellungen() {
     if (!Vorlesen.geht) return `<p class="leise klein">Dein Browser kann leider nicht vorlesen.</p>`;
     return `<label class="schalter"><input type="checkbox" name="autoVorlesen" ${einst.autoVorlesen ? "checked" : ""}>
-        <span>Jede neue Karte automatisch vorlesen</span></label>
+        <span>Automatisch vorlesen <span class="leise klein">(Hinweis und Auflösung)</span></span></label>
       <label class="schalter"><input type="checkbox" name="textVerdecken" ${einst.textVerdecken ? "checked" : ""}>
         <span>Hinweis verdecken, nur anhören <span class="leise klein">(wie bei Hitster)</span></span></label>`;
   }
