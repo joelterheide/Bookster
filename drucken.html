@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bookster – Karten drucken</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    .panel { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 1rem; }
+    .panel .feld { margin: 1.25rem 0; }
+    .zeile { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; }
+    .vorschau { overflow-x: auto; padding: 1rem 0 3rem; }
+    .vorschau-hinweis { max-width: 46rem; margin: 0 auto; padding: 0 1rem; }
+
+    .bogen {
+      width: 210mm; height: 297mm; margin: 0 auto 1.5rem; background: #fff; color: #1b1f27;
+      padding: 28.5mm 15mm; display: grid; grid-template-columns: repeat(3, 60mm); grid-auto-rows: 60mm;
+      box-shadow: 0 6px 24px #0006;
+      -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    }
+    .bogen-label { max-width: 210mm; margin: 0 auto .4rem; font-size: var(--s-1); color: var(--pergament-dim); }
+    .k { position: relative; border: 0.2mm dashed #c9c9c9; overflow: hidden; }
+    .k.vorn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.5mm; }
+    .k.vorn .qr { width: 38mm; height: 38mm; }
+    .k.vorn .qr svg { width: 100%; height: 100%; display: block; }
+    .k.vorn .marke { font-family: var(--serif); font-weight: 800; font-style: italic; font-size: 13pt; color: #1d3a30; line-height: 1; }
+    .k.vorn .nr { position: absolute; right: 3mm; bottom: 2.5mm; font-family: var(--sans); font-size: 7pt; color: #888; }
+    .k.hinten { padding: 7mm 5mm 5mm; display: flex; flex-direction: column; }
+    .k.hinten::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3mm; background: var(--c); }
+    .k.hinten .j { font-family: var(--serif); font-weight: 800; font-size: 30pt; line-height: 1; letter-spacing: -0.02em; }
+    .k.hinten .t { font-family: var(--serif); font-weight: 700; font-size: 11pt; line-height: 1.2; margin-top: 3mm; hyphens: auto; }
+    .k.hinten .a { font-family: var(--serif); font-style: italic; font-size: 9.5pt; line-height: 1.2; margin-top: 1.2mm; color: #444; }
+    .k.hinten .kt { margin-top: auto; font-family: var(--sans); font-size: 7pt; color: #777; display: flex; justify-content: space-between; }
+    .k.leer { border-color: transparent; }
+
+    @media print {
+      @page { size: A4 portrait; margin: 0; }
+      body { background: #fff; }
+      .panel, .vorschau-hinweis, .bogen-label { display: none !important; }
+      .vorschau { padding: 0; overflow: visible; }
+      .bogen { margin: 0; box-shadow: none; break-after: page; page-break-after: always; }
+      .bogen:last-child { break-after: auto; page-break-after: auto; }
+    }
+  </style>
+</head>
+<body>
+  <section class="panel">
+    <a class="logo logo-klein" href="./" style="text-decoration:none">Bookster</a>
+    <h2 style="margin:1rem 0 .5rem">Karten zum Ausdrucken</h2>
+    <p class="leise">Vorne ist ein QR-Code, der den Hinweis zum Buch auf dem Handy öffnet. Hinten stehen Jahr, Titel und Autor. Drucke beidseitig auf dickeres Papier (am besten 200 g/m²) und schneide entlang der gestrichelten Linien.</p>
+
+    <div class="feld">
+      <h3 style="margin-bottom:.6rem">Welche Bücher?</h3>
+      <div class="chips" id="kats"></div>
+    </div>
+
+    <div class="feld">
+      <h3 style="margin-bottom:.6rem">Adresse für die QR-Codes</h3>
+      <input class="eingabe" id="basis" style="width:100%" aria-label="Adresse der Kartenseite" spellcheck="false">
+      <p class="leise klein" id="basis-info" style="margin-top:.4rem"></p>
+    </div>
+
+    <div class="feld">
+      <label class="schalter"><input type="checkbox" id="spiegeln" checked>
+        <span>Rückseiten für beidseitigen Druck spiegeln <span class="leise klein">(Wenden an der langen Kante)</span></span></label>
+    </div>
+
+    <div class="zeile">
+      <button class="knopf" id="drucken">Drucken</button>
+      <span class="leise" id="zaehler"></span>
+    </div>
+  </section>
+
+  <p class="vorschau-hinweis leise klein">Vorschau</p>
+  <div class="vorschau" id="vorschau"></div>
+
+  <script src="data/books.js"></script>
+  <script src="js/common.js"></script>
+  <script src="vendor/qrcode.js"></script>
+  <script>
+  (function () {
+    const { BOOKS, esc, katName, look } = window.Bookster;
+    const KATS = Object.keys(window.KATEGORIEN);
+    let gewaehlt = KATS.slice();
+    const $ = (id) => document.getElementById(id);
+
+    const standardBasis = new URL("karte.html", location.href).href;
+    $("basis").value = standardBasis;
+
+    function basisInfo() {
+      const v = $("basis").value.trim();
+      $("basis-info").textContent = /^https?:\/\//.test(v)
+        ? `Beispiel: ${v}?id=42`
+        : "Die Adresse muss mit https:// beginnen. Öffne diese Seite am besten über die veröffentlichte Website, nicht als lokale Datei.";
+    }
+
+    function qrSVG(text) {
+      const qr = qrcode(0, "M");
+      qr.addData(text);
+      qr.make();
+      return qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+    }
+
+    function renderKats() {
+      $("kats").innerHTML = KATS.map((k) =>
+        `<button class="chip" data-k="${k}" aria-pressed="${gewaehlt.includes(k)}">${esc(katName(k))}<span class="anz">${BOOKS.filter((b) => b.kat === k).length}</span></button>`
+      ).join("");
+    }
+
+    function render() {
+      const basis = $("basis").value.trim();
+      const spiegeln = $("spiegeln").checked;
+      const liste = BOOKS.filter((b) => gewaehlt.includes(b.kat));
+      const proBogen = 12;
+      const boegen = Math.ceil(liste.length / proBogen);
+      $("zaehler").textContent = liste.length
+        ? `${liste.length} Karten auf ${boegen} ${boegen === 1 ? "Bogen" : "Bögen"} (${boegen * 2} Seiten)`
+        : "Keine Kategorie gewählt";
+
+      let html = "";
+      for (let s = 0; s < boegen; s++) {
+        const teil = liste.slice(s * proBogen, s * proBogen + proBogen);
+        while (teil.length < proBogen) teil.push(null);
+
+        const vorn = teil.map((b) => b
+          ? `<div class="k vorn"><div class="qr">${qrSVG(`${basis}?id=${b.id}`)}</div><div class="marke">Bookster</div><span class="nr">${b.id}</span></div>`
+          : `<div class="k leer"></div>`).join("");
+
+        const hintenReihenfolge = [];
+        for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) {
+          hintenReihenfolge.push(teil[r * 3 + (spiegeln ? 2 - c : c)]);
+        }
+        const hinten = hintenReihenfolge.map((b) => b
+          ? `<div class="k hinten" style="--c:${look(b).farbe}"><div class="j">${b.jahr}</div><div class="t">${esc(b.titel)}</div><div class="a">${esc(b.autor)}</div><div class="kt"><span>${esc(katName(b.kat))}</span><span>${b.id}</span></div></div>`
+          : `<div class="k leer"></div>`).join("");
+
+        html += `<p class="bogen-label">Bogen ${s + 1}, Vorderseite</p><div class="bogen">${vorn}</div>`;
+        html += `<p class="bogen-label">Bogen ${s + 1}, Rückseite</p><div class="bogen">${hinten}</div>`;
+      }
+      $("vorschau").innerHTML = html;
+      basisInfo();
+    }
+
+    $("kats").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-k]");
+      if (!b) return;
+      const k = b.dataset.k;
+      gewaehlt = gewaehlt.includes(k) ? gewaehlt.filter((x) => x !== k) : gewaehlt.concat(k);
+      renderKats(); render();
+    });
+    $("basis").addEventListener("change", render);
+    $("basis").addEventListener("input", basisInfo);
+    $("spiegeln").addEventListener("change", render);
+    $("drucken").addEventListener("click", () => window.print());
+
+    renderKats();
+    render();
+  })();
+  </script>
+</body>
+</html>

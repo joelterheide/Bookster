@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Bookster – Karte</title>
+  <meta name="theme-color" content="#1d3a30">
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main class="seite" id="app"></main>
+  <script src="data/books.js"></script>
+  <script src="js/common.js"></script>
+  <script>
+  (function () {
+    const { BY_ID, esc, katName, coverHTML, ladeCover } = window.Bookster;
+    const app = document.getElementById("app");
+    const id = Number(new URLSearchParams(location.search).get("id"));
+    const book = BY_ID.get(id);
+    let offen = false;
+
+    function render() {
+      if (!book) {
+        app.innerHTML = `<span class="logo logo-klein">Bookster</span>
+          <h2 style="margin:1.5rem 0 .5rem">Diese Karte gibt es nicht</h2>
+          <p class="leise">Der QR-Code verweist auf keine bekannte Karte. Scanne ihn nochmal oder spiele direkt auf dem Handy.</p>
+          <a class="knopf" href="./">Zum Spiel</a>`;
+        return;
+      }
+      const kopf = `<div class="karte-kopf"><span class="kat">${esc(katName(book.kat))}</span><span>Karte ${book.id}</span></div>`;
+      app.innerHTML = `<span class="logo logo-klein">Bookster</span>
+        <p class="leise" style="margin:.75rem 0 1rem">Lies den Hinweis vor. Ratet Titel und Autor und ordnet die Karte nach Erscheinungsjahr in euer Regal ein. Die Lösung steht auf der Rückseite.</p>
+        ${offen
+          ? `<article class="karteikarte ohne-linien umdrehen">${kopf}
+              <div class="loesung">${coverHTML(book)}<div>
+                <div class="titel">${esc(book.titel)}</div><div class="autor">${esc(book.autor)}</div>
+                <div class="jahr-gross">${book.jahr}</div></div></div>
+              ${book.notiz ? `<p class="notiz">${esc(book.notiz)}</p>` : ""}</article>`
+          : `<article class="karteikarte">${kopf}<p class="hinweis">${esc(book.hinweis)}</p></article>`}
+        <div class="aktionen"><div class="aktionen-innen">
+          <button class="knopf${offen ? " zweit" : ""}" id="toggle">${offen ? "Hinweis zeigen" : "Lösung zeigen"}</button>
+        </div></div>`;
+      document.getElementById("toggle").onclick = () => { offen = !offen; render(); };
+      if (offen) ladeCover(app);
+    }
+    render();
+  })();
+  </script>
+</body>
+</html>
