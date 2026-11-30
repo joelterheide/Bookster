@@ -102,5 +102,94 @@
     });
   }
 
-  window.Bookster = { BOOKS, BY_ID, look, esc, shuffle, katName, rueckenHTML, coverHTML, ladeCover };
+  // ───── Versionen ─────
+  const EDITIONEN = window.EDITIONEN || [];
+  function edition(id) { return EDITIONEN.find((e) => e.id === id) || EDITIONEN[0]; }
+  function editionPool(id) {
+    const e = edition(id);
+    if (e.ids) return e.ids.map((i) => BY_ID.get(i)).filter(Boolean);
+    if (e.kat) return BOOKS.filter((b) => b.kat === e.kat);
+    return BOOKS.slice();
+  }
+  function editionInfo(id) {
+    const pool = editionPool(id);
+    const jahre = pool.map((b) => b.jahr);
+    return { anzahl: pool.length, von: Math.min(...jahre), bis: Math.max(...jahre) };
+  }
+
+  // ───── Einstellungen (gelten für alle Seiten) ─────
+  const EINST_KEY = "bookster-einstellungen-v1";
+  const einst = Object.assign({ autoVorlesen: true, textVerdecken: false },
+    (() => { try { return JSON.parse(localStorage.getItem(EINST_KEY)) || {}; } catch (e) { return {}; } })());
+  function setEinst(k, v) { einst[k] = v; try { localStorage.setItem(EINST_KEY, JSON.stringify(einst)); } catch (e) {} }
+
+  // ───── Vorlesen über die Sprachausgabe des Geräts ─────
+  const Vorlesen = (() => {
+    const synth = "speechSynthesis" in window ? window.speechSynthesis : null;
+    let stimme = null;
+    let aktivId = null;           // was gerade gelesen wird (für den passenden Knopf)
+    const hoerer = new Set();
+
+    function waehleStimme() {
+      if (!synth) return;
+      const de = synth.getVoices().filter((v) => (v.lang || "").toLowerCase().replace("_", "-").startsWith("de"));
+      const gut = /premium|enhanced|natural|neural|google|anna|helena|petra|markus|yannick|katja|conrad/i;
+      stimme = de.find((v) => gut.test(v.name) && /de-de/i.test(v.lang)) || de.find((v) => /de-de/i.test(v.lang)) || de[0] || null;
+    }
+    if (synth) { waehleStimme(); synth.addEventListener ? synth.addEventListener("voiceschanged", waehleStimme) : (synth.onvoiceschanged = waehleStimme); }
+
+    function melde() { hoerer.forEach((f) => f(aktivId)); }
+
+    function sprich(text, id = "hinweis") {
+      if (!synth || !text) return false;
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "de-DE";
+      if (stimme) u.voice = stimme;
+      u.rate = 0.95;
+      u.onstart = () => { aktivId = id; melde(); };
+      u.onend = u.onerror = () => { if (aktivId === id) { aktivId = null; melde(); } };
+      aktivId = id; melde();
+      synth.speak(u);
+      return true;
+    }
+    function stopp() { if (synth) synth.cancel(); aktivId = null; melde(); }
+    function umschalten(text, id) { if (aktivId === id) { stopp(); return false; } return sprich(text, id); }
+
+    return {
+      geht: !!synth, sprich, stopp, umschalten,
+      get aktiv() { return aktivId; },
+      beobachte(f) { hoerer.add(f); },
+    };
+  })();
+
+  /** Vorlese-Knopf. id unterscheidet z. B. Hinweis und Lösung. */
+  function vorleseKnopfHTML(id, label = "Vorlesen", extra = "") {
+    if (!Vorlesen.geht) return "";
+    const an = Vorlesen.aktiv === id;
+    return `<button class="vorlese-knopf${an ? " spricht" : ""}" data-a="vorlesen" data-v="${id}" aria-pressed="${an}" ${extra}>
+      <span class="kreis" aria-hidden="true">
+        <svg class="play" viewBox="0 0 16 16"><path d="M4 2.5v11l9.5-5.5z" fill="currentColor"/></svg>
+        <span class="balken"><i></i><i></i><i></i></span>
+      </span>
+      <span class="label" data-label="${esc(label)}">${an ? "Stopp" : esc(label)}</span>
+    </button>`;
+  }
+  // Knöpfe aktualisieren, ohne alles neu zu zeichnen
+  Vorlesen.beobachte((aktiv) => {
+    document.querySelectorAll(".vorlese-knopf").forEach((b) => {
+      const an = aktiv === b.dataset.v;
+      b.classList.toggle("spricht", an);
+      b.setAttribute("aria-pressed", an);
+      const l = b.querySelector(".label");
+      if (l) l.textContent = an ? "Stopp" : l.dataset.label;
+    });
+  });
+
+  function loesungText(book) { return `${book.titel}, von ${book.autor}. Erschienen ${book.jahr}.`; }
+
+  window.Bookster = {
+    BOOKS, BY_ID, look, esc, shuffle, katName, rueckenHTML, coverHTML, ladeCover,
+    EDITIONEN, edition, editionPool, editionInfo, einst, setEinst, Vorlesen, vorleseKnopfHTML, loesungText,
+  };
 })();

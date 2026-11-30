@@ -12,14 +12,15 @@
 <body>
   <main class="seite" id="app"></main>
   <script src="data/books.js"></script>
+  <script src="data/editionen.js"></script>
   <script src="js/common.js"></script>
   <script>
   (function () {
-    const { BY_ID, esc, katName, coverHTML, ladeCover } = window.Bookster;
+    const { BY_ID, esc, katName, coverHTML, ladeCover, einst, setEinst, Vorlesen, vorleseKnopfHTML, loesungText } = window.Bookster;
     const app = document.getElementById("app");
     const id = Number(new URLSearchParams(location.search).get("id"));
     const book = BY_ID.get(id);
-    let offen = false;
+    let offen = false, textOffen = false, animiert = false;
 
     function render() {
       if (!book) {
@@ -30,21 +31,38 @@
         return;
       }
       const kopf = `<div class="karte-kopf"><span class="kat">${esc(katName(book.kat))}</span><span>Karte ${book.id}</span></div>`;
+      const verdeckt = einst.textVerdecken && !textOffen;
       app.innerHTML = `<span class="logo logo-klein">Bookster</span>
-        <p class="leise" style="margin:.75rem 0 1rem">Lies den Hinweis vor. Ratet Titel und Autor und ordnet die Karte nach Erscheinungsjahr in euer Regal ein. Die Lösung steht auf der Rückseite.</p>
+        <p class="leise" style="margin:.75rem 0 1rem">Hör dir den Hinweis an, ratet Titel und Autor und ordnet die Karte nach Erscheinungsjahr in eure Zeitleiste. Die Lösung steht auf der Rückseite.</p>
         ${offen
-          ? `<article class="karteikarte ohne-linien umdrehen">${kopf}
+          ? `<article class="karteikarte ohne-linien${animiert ? "" : " umdrehen"}">${kopf}
               <div class="loesung">${coverHTML(book)}<div>
                 <div class="titel">${esc(book.titel)}</div><div class="autor">${esc(book.autor)}</div>
                 <div class="jahr-gross">${book.jahr}</div></div></div>
               ${book.notiz ? `<p class="notiz">${esc(book.notiz)}</p>` : ""}</article>`
-          : `<article class="karteikarte">${kopf}<p class="hinweis">${esc(book.hinweis)}</p></article>`}
+          : `<article class="karteikarte">${kopf}${verdeckt
+              ? `<button class="verdeckt" id="zeigen"><span class="striche"></span><span class="striche"></span><span class="striche kurz"></span>Gut zuhören. Zum Lesen hier tippen.</button>`
+              : `<p class="hinweis">${esc(book.hinweis)}</p>`}</article>`}
+        <div class="unter-karte">${offen ? vorleseKnopfHTML("loesung", "Lösung vorlesen") : vorleseKnopfHTML("hinweis", "Hinweis anhören")}</div>
+        ${Vorlesen.geht ? `<div class="einstellungen"><label class="schalter"><input type="checkbox" id="verdecken" ${einst.textVerdecken ? "checked" : ""}>
+          <span>Hinweis verdecken, nur anhören</span></label></div>` : ""}
+        <p class="fuss"><a href="./">Zum Spiel</a></p>
         <div class="aktionen"><div class="aktionen-innen">
-          <button class="knopf${offen ? " zweit" : ""}" id="toggle">${offen ? "Hinweis zeigen" : "Lösung zeigen"}</button>
+          <button class="knopf${offen ? " zweit" : ""}" id="toggle">${offen ? "Zurück zum Hinweis" : "Lösung zeigen"}</button>
         </div></div>`;
-      document.getElementById("toggle").onclick = () => { offen = !offen; render(); };
-      if (offen) ladeCover(app);
+      if (!offen) app.querySelector(".vorlese-knopf") && app.querySelector(".vorlese-knopf").classList.add("gross");
+      if (offen) { animiert = true; ladeCover(app); }
     }
+
+    app.addEventListener("click", (e) => {
+      const v = e.target.closest(".vorlese-knopf");
+      if (v) { Vorlesen.umschalten(v.dataset.v === "loesung" ? loesungText(book) : book.hinweis, v.dataset.v); return; }
+      if (e.target.closest("#toggle")) { Vorlesen.stopp(); offen = !offen; animiert = false; render(); window.scrollTo(0, 0); return; }
+      if (e.target.closest("#zeigen")) { textOffen = true; render(); }
+    });
+    app.addEventListener("change", (e) => {
+      if (e.target.id === "verdecken") { setEinst("textVerdecken", e.target.checked); textOffen = false; render(); }
+    });
     render();
   })();
   </script>

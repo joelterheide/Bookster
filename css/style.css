@@ -260,7 +260,7 @@ p { margin: 0 0 0.75em; }
 .ruecken .r-titel {
   flex: 1; min-height: 0; margin-top: 20px; margin-bottom: 5px;
   max-width: calc(100% - 8px);
-  writing-mode: vertical-rl; transform: rotate(180deg);
+  writing-mode: vertical-rl;
   font-family: var(--serif); font-weight: 700; font-size: 0.7rem; line-height: 1.05;
   color: var(--gold-hell);
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
@@ -391,3 +391,93 @@ details.regeln li { margin-bottom: 0.4rem; }
   :root { --regal-zeile: 172px; }
   .seite { padding-top: 2rem; }
 }
+
+/* ───────── Vorlesen ───────── */
+.vorlese-knopf {
+  display: inline-flex; align-items: center; gap: 0.65rem;
+  min-height: 3rem; padding: 0.35rem 1.1rem 0.35rem 0.4rem;
+  border-radius: 999px; border: 2px solid var(--gold); background: transparent;
+  color: var(--gold-hell); font-weight: 700; cursor: pointer;
+}
+.vorlese-knopf:hover { background: #ffffff10; }
+.vorlese-knopf .kreis {
+  width: 2.25rem; height: 2.25rem; border-radius: 50%; flex: none;
+  background: var(--gold); color: var(--lesesaal-tief);
+  display: grid; place-items: center;
+}
+.vorlese-knopf svg { width: 0.95rem; height: 0.95rem; margin-left: 2px; }
+.vorlese-knopf .balken { display: none; gap: 2px; align-items: flex-end; height: 0.95rem; }
+.vorlese-knopf .balken i { display: block; width: 3px; height: 100%; background: currentColor; border-radius: 1px; transform-origin: bottom; animation: balken 0.9s ease-in-out infinite; }
+.vorlese-knopf .balken i:nth-child(2) { animation-delay: -0.3s; }
+.vorlese-knopf .balken i:nth-child(3) { animation-delay: -0.6s; }
+.vorlese-knopf.spricht .play { display: none; }
+.vorlese-knopf.spricht .balken { display: flex; }
+@keyframes balken { 0%, 100% { transform: scaleY(0.3); } 50% { transform: scaleY(1); } }
+.vorlese-knopf.gross { min-height: 3.75rem; font-size: var(--s1); padding-right: 1.5rem; }
+.vorlese-knopf.gross .kreis { width: 2.9rem; height: 2.9rem; }
+.unter-karte { display: flex; gap: 0.75rem 1rem; flex-wrap: wrap; align-items: center; margin-top: 0.9rem; }
+
+/* Verdeckter Hinweis (nur anhören) */
+.verdeckt {
+  display: block; width: 100%; margin: 0.95rem 0 0; min-height: 5.25rem;
+  border: 0; background: transparent; cursor: pointer; text-align: left; padding: 0;
+  font-family: var(--serif); font-style: italic; font-size: var(--s1); line-height: 1.75rem; color: var(--tinte-dim);
+}
+.verdeckt .striche { display: block; height: 0.55rem; margin: 0.6rem 0 0.6rem; border-radius: 3px; background: #23273318; }
+.verdeckt .striche.kurz { width: 62%; }
+
+/* ───────── Startseite: Wahl Analog / Digital ───────── */
+.wahl { display: grid; gap: 0.9rem; margin-top: 0.75rem; }
+.wahl-karte {
+  display: block; width: 100%; text-align: left; cursor: pointer;
+  padding: 1.1rem 1.1rem 1.2rem; border-radius: 6px;
+  border: 2px solid var(--lesesaal-hell); background: var(--lesesaal-tief); color: var(--pergament);
+}
+.wahl-karte:hover { border-color: var(--gold); }
+.wahl-karte .w-titel { font-family: var(--serif); font-weight: 800; font-size: var(--s2); color: var(--gold); line-height: 1.1; display: block; }
+.wahl-karte .w-text { display: block; margin-top: 0.4rem; color: var(--pergament-dim); }
+.fortsetzen { display: grid; gap: 0.5rem; margin: 0 0 1.5rem; }
+.fortsetzen .knopf { justify-content: space-between; text-align: left; }
+.fortsetzen .knopf small { font-weight: 400; opacity: 0.8; }
+
+.zurueck { display: inline-block; margin: 0 0 0.75rem -0.25rem; font-size: var(--s0); }
+
+/* ───────── Versionen wie Buchcover ───────── */
+.versionen { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem; margin-top: 1.25rem; }
+.version {
+  position: relative; aspect-ratio: 3 / 4;
+  display: flex; flex-direction: column; text-align: left; cursor: pointer;
+  padding: 1.5rem 0.85rem 1.1rem 1.35rem; border: 0; border-radius: 3px 8px 8px 3px;
+  background: var(--c); color: var(--gold-hell);
+  box-shadow: inset 9px 0 0 #00000030, inset 10px 0 0 #ffffff12, 0 8px 18px #0005;
+}
+.version::before, .version::after {
+  content: ""; position: absolute; left: 1.35rem; right: 0.85rem; height: 4px;
+  border-top: 1.5px solid var(--gold); border-bottom: 1.5px solid var(--gold); opacity: 0.85;
+}
+.version::before { top: 0.75rem; }
+.version::after { bottom: 0.75rem; }
+.version:focus-visible { outline-offset: 4px; }
+.version .v-name { font-family: var(--serif); font-weight: 800; font-size: 1.3rem; line-height: 1.08; hyphens: manual; }
+.nw { white-space: nowrap; }
+.version .v-text { font-family: var(--serif); font-style: italic; font-size: 0.95rem; line-height: 1.3; color: var(--pergament); margin-top: 0.5rem; }
+.version .v-zahl { margin-top: auto; font-size: var(--s-1); color: var(--pergament-dim); }
+.version.gross { grid-column: 1 / -1; aspect-ratio: auto; min-height: 10.5rem; }
+.version.gross .v-name { font-size: var(--s3); }
+.version .v-weiter { font-size: var(--s-1); color: var(--gold-hell); font-weight: 700; margin-top: 0.25rem; }
+
+.version-kopf { display: flex; gap: 0.9rem; align-items: center; margin-bottom: 0.5rem; }
+.version-mini {
+  flex: none; width: 2.6rem; height: 3.5rem; border-radius: 2px 4px 4px 2px; background: var(--c);
+  box-shadow: inset 4px 0 0 #00000030; position: relative;
+}
+.version-mini::before { content: ""; position: absolute; left: 8px; right: 5px; top: 6px; border-top: 1.5px solid var(--gold); }
+.version-mini::after { content: ""; position: absolute; left: 8px; right: 5px; bottom: 6px; border-top: 1.5px solid var(--gold); }
+.version-kopf h2 { font-size: var(--s2); }
+.version-kopf p { margin: 0.1rem 0 0; }
+
+/* ───────── Analog ───────── */
+.zaehler { display: flex; justify-content: space-between; align-items: baseline; margin: 0.25rem 0 0.75rem; }
+.zaehler strong { font-family: var(--serif); font-size: var(--s1); }
+.einstellungen { display: grid; gap: 0.75rem; margin-top: 1.75rem; padding-top: 1.25rem; border-top: 1px solid var(--lesesaal-hell); }
+.fertig { text-align: left; padding: 1rem 0; }

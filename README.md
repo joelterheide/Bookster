@@ -4,12 +4,17 @@ Ein Partyspiel wie Hitster, nur mit Büchern. Ihr lest einen kurzen Hinweis zum 
 
 Die Website ist rein statisch (HTML, CSS, JavaScript) und braucht weder Server noch Datenbank. Der Spielstand wird im Browser gespeichert.
 
-## Spielmodi
+## So ist die Seite aufgebaut
 
-- **Ein Handy für alle** (`index.html`): Das Handy wird reihum weitergegeben. Mit Tokens, Einspruch, Überspringen und Kaufen wie im Original.
-- **Gedruckte Karten** (`drucken.html`): Erzeugt A4-Bögen mit zwölf Karten. Vorne ist ein QR-Code, hinten stehen Jahr, Titel und Autor. Der QR-Code öffnet `karte.html?id=…` mit dem Hinweis.
+Auf der Startseite wählt ihr zuerst, **wie** ihr spielt, dann die **Version**.
 
-Es gibt zwei Schwierigkeitsstufen: *Hinweis vorlesen* (nur die Beschreibung ist sichtbar) und *Titel zeigen* (nur das Jahr ist geheim).
+- **Analog** (`#/analog/<version>`): Das Handy mischt den Stapel, liest den Hinweis vor und deckt auf Knopfdruck Titel, Autor und Jahr auf. Die Zeitleiste legt ihr selbst auf den Tisch, mit Zetteln oder gedruckten Karten.
+- **Digital** (`#/digital/<version>`, dann `#/spiel`): Das Handy geht reihum und führt für alle ein Bücherregal, mit Tokens, Einspruch, Überspringen und Kaufen wie im Original.
+- **Gedruckte Karten** (`drucken.html#<version>`): A4-Bögen mit zwölf Karten. Vorne ein QR-Code, hinten Jahr, Titel und Autor. Der QR-Code öffnet `karte.html?id=…`, dort lässt sich der Hinweis anhören.
+
+**Versionen** (wie die Hitster-Editionen, festgelegt in `data/editionen.js`): Bookster Original (alle Bücher), Weltliteratur, Deutschsprachig, Schullektüre, Kinder & Jugend, Fantasy & Sci-Fi, Krimi & Thriller, Gegenwart & Bestseller, Sachbuch & Ideen.
+
+**Vorlesen:** Die Hinweise werden mit der Sprachausgabe des Geräts vorgelesen (Web Speech API, deutsche Stimme). Neue Karten können automatisch vorgelesen werden, und der Text lässt sich verdecken, sodass man wie bei Hitster nur zuhört. Wie die Stimme klingt, hängt vom Gerät ab; auf iPhone und Android klingen die eingebauten deutschen Stimmen am besten.
 
 ## Regeln
 
@@ -21,7 +26,11 @@ Es gibt zwei Schwierigkeitsstufen: *Hinweis vorlesen* (nur die Beschreibung ist 
 6. 1 Token: Karte überspringen. 3 Tokens: Karte kaufen (wird automatisch richtig einsortiert).
 7. Es zählt immer das Jahr der Erstveröffentlichung im Original.
 
-## Bücher hinzufügen
+## Bücher und Versionen anpassen
+
+Eine neue Version legt ihr in `data/editionen.js` an, entweder mit `kat` (alle Bücher einer Kategorie) oder mit `ids` (eigene Auswahl).
+
+### Bücher hinzufügen
 
 Alle Karten stehen in `data/books.js`. Ein neues Buch einfach unten anhängen:
 
@@ -39,7 +48,7 @@ Alle Karten stehen in `data/books.js`. Ein neues Buch einfach unten anhängen:
 ## Veröffentlichen (GitHub Pages + eigene Subdomain)
 
 1. Im Repo unter **Settings → Pages** als Quelle den Branch `main` und den Ordner `/ (root)` wählen.
-2. Für eine Subdomain wie `bookster.tehh.de`: dort als *Custom domain* eintragen und beim Domain-Anbieter einen CNAME-Eintrag `bookster` → `joelterheide.github.io` anlegen. Danach *Enforce HTTPS* aktivieren.
+2. Die Datei `CNAME` enthält `bookster.tehh.de`. Beim Domain-Anbieter dafür einen CNAME-Eintrag `bookster` → `joelterheide.github.io` anlegen und danach *Enforce HTTPS* aktivieren.
 3. Die Druckvorlage erst über die veröffentlichte Adresse öffnen, damit die QR-Codes auf die richtige Seite zeigen.
 
 Lokal testen: `python3 -m http.server` im Ordner starten und `http://localhost:8000` öffnen.

@@ -26,6 +26,7 @@
     .k.vorn .qr { width: 38mm; height: 38mm; }
     .k.vorn .qr svg { width: 100%; height: 100%; display: block; }
     .k.vorn .marke { font-family: var(--serif); font-weight: 800; font-style: italic; font-size: 13pt; color: #1d3a30; line-height: 1; }
+    .k.vorn .ed { position: absolute; left: 3mm; bottom: 2.5mm; font-family: var(--sans); font-weight: 700; font-size: 7pt; }
     .k.vorn .nr { position: absolute; right: 3mm; bottom: 2.5mm; font-family: var(--sans); font-size: 7pt; color: #888; }
     .k.hinten { padding: 7mm 5mm 5mm; display: flex; flex-direction: column; }
     .k.hinten::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3mm; background: var(--c); }
@@ -52,7 +53,7 @@
     <p class="leise">Vorne ist ein QR-Code, der den Hinweis zum Buch auf dem Handy öffnet. Hinten stehen Jahr, Titel und Autor. Drucke beidseitig auf dickeres Papier (am besten 200 g/m²) und schneide entlang der gestrichelten Linien.</p>
 
     <div class="feld">
-      <h3 style="margin-bottom:.6rem">Welche Bücher?</h3>
+      <h3 style="margin-bottom:.6rem">Welche Version?</h3>
       <div class="chips" id="kats"></div>
     </div>
 
@@ -77,13 +78,14 @@
   <div class="vorschau" id="vorschau"></div>
 
   <script src="data/books.js"></script>
+  <script src="data/editionen.js"></script>
   <script src="js/common.js"></script>
   <script src="vendor/qrcode.js"></script>
   <script>
   (function () {
-    const { BOOKS, esc, katName, look } = window.Bookster;
-    const KATS = Object.keys(window.KATEGORIEN);
-    let gewaehlt = KATS.slice();
+    const { esc, katName, look, EDITIONEN, editionPool, editionInfo } = window.Bookster;
+    const ausHash = location.hash.replace(/^#\/?/, "");
+    let gewaehlt = EDITIONEN.some((e) => e.id === ausHash) ? ausHash : EDITIONEN[0].id;
     const $ = (id) => document.getElementById(id);
 
     const standardBasis = new URL("karte.html", location.href).href;
@@ -104,20 +106,21 @@
     }
 
     function renderKats() {
-      $("kats").innerHTML = KATS.map((k) =>
-        `<button class="chip" data-k="${k}" aria-pressed="${gewaehlt.includes(k)}">${esc(katName(k))}<span class="anz">${BOOKS.filter((b) => b.kat === k).length}</span></button>`
+      $("kats").innerHTML = EDITIONEN.map((e) =>
+        `<button class="chip" data-k="${e.id}" aria-pressed="${gewaehlt === e.id}">${esc(e.name)}<span class="anz">${editionInfo(e.id).anzahl}</span></button>`
       ).join("");
     }
 
     function render() {
       const basis = $("basis").value.trim();
       const spiegeln = $("spiegeln").checked;
-      const liste = BOOKS.filter((b) => gewaehlt.includes(b.kat));
+      const liste = editionPool(gewaehlt);
+      const ed = EDITIONEN.find((e) => e.id === gewaehlt);
       const proBogen = 12;
       const boegen = Math.ceil(liste.length / proBogen);
       $("zaehler").textContent = liste.length
         ? `${liste.length} Karten auf ${boegen} ${boegen === 1 ? "Bogen" : "Bögen"} (${boegen * 2} Seiten)`
-        : "Keine Kategorie gewählt";
+        : "Keine Karten";
 
       let html = "";
       for (let s = 0; s < boegen; s++) {
@@ -125,7 +128,7 @@
         while (teil.length < proBogen) teil.push(null);
 
         const vorn = teil.map((b) => b
-          ? `<div class="k vorn"><div class="qr">${qrSVG(`${basis}?id=${b.id}`)}</div><div class="marke">Bookster</div><span class="nr">${b.id}</span></div>`
+          ? `<div class="k vorn"><div class="qr">${qrSVG(`${basis}?id=${b.id}`)}</div><div class="marke">Bookster</div><span class="ed" style="color:${ed.farbe}">${esc(ed.name)}</span><span class="nr">${b.id}</span></div>`
           : `<div class="k leer"></div>`).join("");
 
         const hintenReihenfolge = [];
@@ -146,8 +149,8 @@
     $("kats").addEventListener("click", (e) => {
       const b = e.target.closest("[data-k]");
       if (!b) return;
-      const k = b.dataset.k;
-      gewaehlt = gewaehlt.includes(k) ? gewaehlt.filter((x) => x !== k) : gewaehlt.concat(k);
+      gewaehlt = b.dataset.k;
+      history.replaceState(null, "", "#" + gewaehlt);
       renderKats(); render();
     });
     $("basis").addEventListener("change", render);

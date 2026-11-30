@@ -1,31 +1,43 @@
-/* Bookster – Spiellogik und Oberfläche (ein Handy, wird reihum weitergegeben) */
+/* Bookster – Startseite, Versionen, Analog-Modus und digitales Spiel */
 (function () {
-  const { BOOKS, BY_ID, esc, shuffle, katName, rueckenHTML, coverHTML, ladeCover } = window.Bookster;
-  const KATS = Object.keys(window.KATEGORIEN);
-  const SPIEL_KEY = "bookster-spiel-v1";
+  const B = window.Bookster;
+  const { BY_ID, esc, shuffle, katName, rueckenHTML, coverHTML, ladeCover,
+    EDITIONEN, edition, editionPool, editionInfo, einst, setEinst, Vorlesen, vorleseKnopfHTML, loesungText } = B;
+  const SPIEL_KEY = "bookster-spiel-v2";
+  const ANALOG_KEY = "bookster-analog-v1";
   const SETUP_KEY = "bookster-setup-v1";
   const START_TOKENS = 2;
   const MAX_TOKENS = 5;
   const app = document.getElementById("app");
 
   // ───────── Zustand ─────────
-  let S = laden(SPIEL_KEY);
-  let setup = Object.assign(
-    { names: ["", ""], kats: KATS.slice(), ziel: 10, modus: "hinweis", cover: true },
-    laden(SETUP_KEY) || {}
-  );
-  let ui = { ansicht: "start", blatt: null, fehler: "", beendenSicher: false };
+  let S = laden(SPIEL_KEY);          // digitales Spiel
+  let A = laden(ANALOG_KEY);         // analoger Kartenstapel
+  let setup = Object.assign({ names: ["", ""], ziel: 10, modus: "hinweis", cover: true }, laden(SETUP_KEY) || {});
+  delete setup.kats;
+  let ui = { blatt: null, fehler: "", beendenSicher: false, textOffen: false, vorlesenDanach: false, analogAnimiert: false };
+  if (S && !S.spieler) S = null;
+  if (A && !A.stapel) A = null;
 
   function laden(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
   function speichern() {
     try {
       localStorage.setItem(SETUP_KEY, JSON.stringify(setup));
-      if (S) localStorage.setItem(SPIEL_KEY, JSON.stringify(S)); else localStorage.removeItem(SPIEL_KEY);
+      S ? localStorage.setItem(SPIEL_KEY, JSON.stringify(S)) : localStorage.removeItem(SPIEL_KEY);
+      A ? localStorage.setItem(ANALOG_KEY, JSON.stringify(A)) : localStorage.removeItem(ANALOG_KEY);
     } catch (e) {}
   }
-  if (S && !S.spieler) S = null;
 
-  // ───────── Reine Spiellogik ─────────
+  // ───────── Navigation (#/, #/analog, #/digital/fantasy, #/spiel …) ─────────
+  function route() {
+    const [a = "", b = ""] = location.hash.replace(/^#\/?/, "").split("/");
+    return { a, b };
+  }
+  function geh(hash) { if (location.hash !== hash) history.pushState(null, "", hash); ui.fehler = ""; nachOben(); }
+  window.addEventListener("popstate", () => { Vorlesen.stopp(); render(); });
+  window.addEventListener("hashchange", () => { Vorlesen.stopp(); render(); });
+
+  // ───────── Spiellogik (digital) ─────────
   const jahrVon = (id) => BY_ID.get(id).jahr;
 
   /** Passt ein Buch mit diesem Jahr in die Lücke vor Position `platz`? Gleiche Jahre zählen beidseitig. */
@@ -42,21 +54,18 @@
   }
   function einsortieren(regal, id) { const i = richtigerPlatz(regal, id); regal.splice(i, 0, id); return i; }
 
-  function poolFuer(kats) { return BOOKS.filter((b) => kats.includes(b.kat)); }
-
-  function neuesSpiel() {
+  function neuesSpiel(ed) {
     const names = setup.names.map((n) => n.trim()).filter(Boolean);
-    const pool = poolFuer(setup.kats);
+    const pool = editionPool(ed);
     if (!names.length) return fehler("Trag mindestens einen Namen ein.");
-    if (!setup.kats.length) return fehler("Wähle mindestens eine Kategorie.");
-    if (pool.length < names.length * 2 + setup.ziel + 5)
-      return fehler(`In den gewählten Kategorien sind nur ${pool.length} Bücher. Wähle mehr Kategorien oder ein kleineres Ziel.`);
     if (new Set(names.map((n) => n.toLowerCase())).size < names.length)
       return fehler("Zwei Personen heißen gleich. Hängt zum Beispiel eine Initiale an.");
+    if (pool.length < names.length + setup.ziel)
+      return fehler(`Diese Version hat ${pool.length} Karten. Für ${names.length} Personen und ${setup.ziel} Bücher zum Sieg ist das zu wenig. Stellt ein kleineres Ziel ein.`);
 
     const stapel = shuffle(pool.map((b) => b.id));
     S = {
-      spieler: names.map((name) => ({ name, regal: [stapel.pop()], tokens: START_TOKENS })),
+      ed, spieler: names.map((name) => ({ name, regal: [stapel.pop()], tokens: START_TOKENS })),
       stapel, ablage: [], dran: 0,
       ziel: setup.ziel, modus: setup.modus, cover: setup.cover,
       phase: "zug", aktuell: null, platz: null,
@@ -76,6 +85,8 @@
       einsprueche: [], wer: null, einspruchPlatz: null,
       ergebnis: null, bonus: false, animiert: false,
     });
+    ui.textOffen = false;
+    ui.vorlesenDanach = true;
   }
 
   function fuehrende() {
@@ -91,7 +102,6 @@
     const vorher = aktiv.regal.slice();
     const richtig = passt(aktiv.regal, S.platz, jahr);
     let bekommt = null;
-
     if (richtig) {
       aktiv.regal.splice(S.platz, 0, id);
       bekommt = S.dran;
@@ -103,6 +113,7 @@
     S.ergebnis = { typ: richtig ? "richtig" : "falsch", bekommt, vorher, platz: S.platz, richtigBei: richtigerPlatz(vorher, id) };
     siegPruefen(bekommt);
     S.phase = "aufloesung";
+    Vorlesen.stopp();
   }
 
   function kaufen() {
@@ -113,6 +124,7 @@
     S.ergebnis = { typ: "gekauft", bekommt: S.dran };
     siegPruefen(S.dran);
     S.phase = "aufloesung";
+    Vorlesen.stopp();
   }
 
   function siegPruefen(zuerst) {
@@ -121,21 +133,64 @@
     if (i >= 0) S.sieger = i;
   }
 
+  // ───────── Analog: Kartenstapel ─────────
+  function analogNeu(ed) {
+    A = { ed, stapel: shuffle(editionPool(ed).map((b) => b.id)), aktuell: null, offen: false, nr: 0 };
+    analogZiehen();
+  }
+  function analogZiehen() {
+    Vorlesen.stopp();
+    ui.textOffen = false;
+    ui.analogAnimiert = false;
+    if (!A.stapel.length) { A.aktuell = null; A.offen = false; return; }
+    A.aktuell = A.stapel.pop();
+    A.offen = false;
+    A.nr += 1;
+    ui.vorlesenDanach = true;
+  }
+
+  // ───────── Was gerade vorgelesen werden kann ─────────
+  function vorlesetext(welcher) {
+    const r = route();
+    const book = r.a === "spiel" && S ? BY_ID.get(S.aktuell) : r.a === "analog" && A && A.aktuell ? BY_ID.get(A.aktuell) : null;
+    if (!book) return "";
+    if (welcher === "loesung") return loesungText(book);
+    if (r.a === "spiel" && S.modus === "leicht") return `${book.titel}, von ${book.autor}.`;
+    return book.hinweis;
+  }
+
   // ───────── Aktionen ─────────
   const aktionen = {
-    // Start
+    // Navigation
+    los(_, el) { Vorlesen.stopp(); geh(el.dataset.ziel); },
+    version(_, el) {
+      const ed = el.dataset.ed, art = el.dataset.art;
+      if (art === "analog") {
+        if (!A || A.ed !== ed || !A.aktuell) analogNeu(ed);
+        else if (!A.offen) ui.vorlesenDanach = true;
+      }
+      geh(`#/${art}/${ed}`);
+    },
+    fortsetzenDigital() { geh("#/spiel"); ui.vorlesenDanach = S && S.phase === "zug"; },
+    fortsetzenAnalog() { geh(`#/analog/${A.ed}`); ui.vorlesenDanach = !A.offen; },
+
+    // Einrichtung digital
     "name-dazu"() { if (setup.names.length < 8) setup.names.push(""); fokusLetzterName = true; },
     "name-weg"(i) { setup.names.splice(i, 1); if (!setup.names.length) setup.names.push(""); },
-    kat(_, el) {
-      const k = el.dataset.k;
-      setup.kats = setup.kats.includes(k) ? setup.kats.filter((x) => x !== k) : setup.kats.concat(k);
-    },
-    "ziel-minus"() { setup.ziel = Math.max(5, setup.ziel - 1); },
+    "ziel-minus"() { setup.ziel = Math.max(3, setup.ziel - 1); },
     "ziel-plus"() { setup.ziel = Math.min(20, setup.ziel + 1); },
-    starten() { if (neuesSpiel()) { ui.ansicht = "spiel"; nachOben(); } else nachUnten(); },
-    fortsetzen() { ui.ansicht = "spiel"; },
+    starten(_, el) { if (neuesSpiel(el.dataset.ed)) geh("#/spiel"); else nachUnten(); },
 
-    // Zug
+    // Vorlesen
+    vorlesen(_, el) { Vorlesen.umschalten(vorlesetext(el.dataset.v), el.dataset.v); return "ohne-render"; },
+    "text-zeigen"() { ui.textOffen = true; },
+
+    // Analog
+    aufdecken() { A.offen = true; Vorlesen.stopp(); },
+    naechste() { analogZiehen(); nachOben(); },
+    mischen() { analogNeu(A.ed); nachOben(); },
+
+    // Digitaler Zug
     platz(i) {
       if (S.phase === "zug") S.platz = S.platz === i ? null : i;
       else if (S.phase === "einspruch-platz") S.einspruchPlatz = S.einspruchPlatz === i ? null : i;
@@ -152,8 +207,6 @@
     },
     kaufen() { kaufen(); nachOben(); },
     zurueck() { S.phase = "zug"; },
-
-    // Einspruch
     einspruch(i) { S.phase = "einspruch-platz"; S.wer = i; S.einspruchPlatz = null; },
     "einspruch-festlegen"() {
       if (S.einspruchPlatz == null) return;
@@ -163,8 +216,6 @@
     },
     "einspruch-abbrechen"() { S.phase = "einspruch"; S.wer = null; S.einspruchPlatz = null; },
     aufloesen() { aufloesen(); nachOben(); },
-
-    // Auflösung
     bonus() {
       const a = S.spieler[S.dran];
       if (!S.bonus) { if (a.tokens < MAX_TOKENS) { a.tokens += 1; S.bonus = "plus"; } else S.bonus = "voll"; }
@@ -175,16 +226,14 @@
       S.dran = (S.dran + 1) % S.spieler.length;
       ziehen(); nachOben();
     },
-
-    // Ende / Menü
-    nochmal() { if (neuesSpiel()) { ui.ansicht = "spiel"; } else { ui.ansicht = "start"; } nachOben(); },
-    einrichten() { S = null; ui.ansicht = "start"; nachOben(); },
+    nochmal() { if (neuesSpiel(S.ed)) nachOben(); else geh(`#/digital/${S.ed}`); },
+    einrichten() { const ed = S ? S.ed : "original"; S = null; geh(`#/digital/${ed}`); },
     regal(i) { ui.blatt = { typ: "regal", i }; },
     menue() { ui.blatt = { typ: "menue" }; ui.beendenSicher = false; },
     zu() { ui.blatt = null; },
     beenden() {
       if (!ui.beendenSicher) { ui.beendenSicher = true; return; }
-      S = null; ui.blatt = null; ui.ansicht = "start"; ui.beendenSicher = false; nachOben();
+      S = null; ui.blatt = null; ui.beendenSicher = false; Vorlesen.stopp(); geh("#/");
     },
   };
 
@@ -200,15 +249,24 @@
     const fn = aktionen[el.dataset.a];
     if (!fn) return;
     ev.preventDefault();
-    fn(el.dataset.i != null ? Number(el.dataset.i) : undefined, el);
+    const ergebnis = fn(el.dataset.i != null ? Number(el.dataset.i) : undefined, el);
     speichern();
-    render();
+    if (ergebnis !== "ohne-render") render();
+    // Im selben Klick vorlesen, sonst blockieren manche Browser die Sprachausgabe
+    if (ui.vorlesenDanach) {
+      ui.vorlesenDanach = false;
+      const r = route();
+      const bereit = (r.a === "analog" && A && A.aktuell && !A.offen) || (r.a === "spiel" && S && S.phase === "zug");
+      if (bereit && einst.autoVorlesen) Vorlesen.sprich(vorlesetext("hinweis"), "hinweis");
+    }
   });
   document.addEventListener("input", (ev) => {
     const el = ev.target;
     if (el.matches("[data-name]")) { setup.names[Number(el.dataset.name)] = el.value; speichern(); }
     if (el.matches("[name=modus]")) { setup.modus = el.value; speichern(); }
-    if (el.matches("[name=cover]")) { setup.cover = el.checked; speichern(); }
+    if (el.matches("[name=cover]")) { setup.cover = el.checked; if (S) S.cover = el.checked; speichern(); }
+    if (el.matches("[name=autoVorlesen]")) setEinst("autoVorlesen", el.checked);
+    if (el.matches("[name=textVerdecken]")) { setEinst("textVerdecken", el.checked); ui.textOffen = false; render(); }
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && ui.blatt) { ui.blatt = null; render(); }
@@ -227,15 +285,6 @@
     return `<span class="tokens" aria-label="${n} Tokens">${s}</span>`;
   }
 
-  /**
-   * Regal rendern.
-   * opts.waehlbar   – Lücken anklickbar
-   * opts.gewaehlt   – Index der gewählten Lücke (+ opts.gewaehltName)
-   * opts.belegt     – [{platz, name, fremd}] bereits vergebene Lücken
-   * opts.neu        – id eines frisch eingeordneten Buchs
-   * opts.geist      – {platz, id}: hier hätte das Buch hingehört
-   * opts.falsch     – Index der falsch geratenen Lücke
-   */
   function regalHTML(regal, opts = {}) {
     const n = regal.length;
     const teile = [];
@@ -263,24 +312,175 @@
     return `<div class="regal">${teile.join("")}</div>`;
   }
 
-  function aktionsleiste(inhalt) {
-    return `<div class="aktionen"><div class="aktionen-innen">${inhalt}</div></div>`;
+  const aktionsleiste = (inhalt) => `<div class="aktionen"><div class="aktionen-innen">${inhalt}</div></div>`;
+  const zurueckLink = (ziel, text) => `<button class="textknopf zurueck" data-a="los" data-ziel="${ziel}">← ${text}</button>`;
+
+  function hinweisInhalt(book, leicht) {
+    if (leicht) return `<p class="hinweis-titel">${esc(book.titel)}</p><p class="hinweis-autor">${esc(book.autor)}</p>`;
+    if (einst.textVerdecken && !ui.textOffen) {
+      return `<button class="verdeckt" data-a="text-zeigen" aria-label="Hinweis verdeckt. Tippen, um ihn zu lesen.">
+        <span class="striche"></span><span class="striche"></span><span class="striche kurz"></span>
+        Gut zuhören. Zum Lesen hier tippen.</button>`;
+    }
+    return `<p class="hinweis">${esc(book.hinweis)}</p>`;
   }
 
-  // ───────── Ansichten ─────────
+  function loesungKarteHTML(book, rechts, animieren) {
+    return `<article class="karteikarte ohne-linien${animieren ? " umdrehen" : ""}" aria-label="Auflösung">
+      <div class="karte-kopf"><span class="kat">${esc(katName(book.kat))}</span><span>${rechts}</span></div>
+      <div class="loesung">
+        ${coverHTML(book)}
+        <div>
+          <div class="titel">${esc(book.titel)}</div>
+          <div class="autor">${esc(book.autor)}</div>
+          <div class="jahr-gross">${book.jahr}</div>
+        </div>
+      </div>
+      ${book.notiz ? `<p class="notiz">${esc(book.notiz)}</p>` : ""}
+    </article>`;
+  }
+
+  function tonEinstellungen() {
+    if (!Vorlesen.geht) return `<p class="leise klein">Dein Browser kann leider nicht vorlesen.</p>`;
+    return `<label class="schalter"><input type="checkbox" name="autoVorlesen" ${einst.autoVorlesen ? "checked" : ""}>
+        <span>Jede neue Karte automatisch vorlesen</span></label>
+      <label class="schalter"><input type="checkbox" name="textVerdecken" ${einst.textVerdecken ? "checked" : ""}>
+        <span>Hinweis verdecken, nur anhören <span class="leise klein">(wie bei Hitster)</span></span></label>`;
+  }
+
+  // ───────── Ansicht: Start ─────────
   function renderStart() {
-    const pool = poolFuer(setup.kats);
-    const deko = [2, 40, 85, 54, 140, 157, 211].sort((a, b) => jahrVon(a) - jahrVon(b));
-    const laufend = S && S.phase !== "ende";
+    const deko = [2, 40, 85, 54, 140, 157, 211];
+    const laufendS = S && S.phase !== "ende";
+    const laufendA = A && A.aktuell;
     return `<main class="seite">
       <header class="start-kopf">
         <h1 class="logo">Bookster</h1>
-        <p>Ordne Bücher nach ihrem Erscheinungsjahr in dein Regal. Wer zuerst ${setup.ziel} Bücher richtig einsortiert hat, gewinnt.</p>
+        <p>Hör dir an, worum es in einem Buch geht, rate es und ordne es nach seinem Erscheinungsjahr ein.</p>
       </header>
       <div class="deko-regal" aria-hidden="true">${regalHTML(deko)}</div>
 
-      ${laufend ? `<div class="feld"><button class="knopf breit" data-a="fortsetzen">Laufendes Spiel fortsetzen</button>
-        <p class="leise klein" style="margin-top:.5rem">${S.spieler.map((p) => esc(p.name)).join(", ")} – oder unten ein neues Spiel einrichten.</p></div>` : ""}
+      ${laufendS || laufendA ? `<div class="fortsetzen">
+        ${laufendS ? `<button class="knopf" data-a="fortsetzenDigital"><span>Digitales Spiel fortsetzen</span><small>${esc(S.spieler.map((p) => p.name).join(", "))}</small></button>` : ""}
+        ${laufendA ? `<button class="knopf zweit" data-a="fortsetzenAnalog"><span>Analog weiterspielen</span><small>${esc(edition(A.ed).name)}, Karte ${A.nr}</small></button>` : ""}
+      </div>` : ""}
+
+      <h2>Wie wollt ihr spielen?</h2>
+      <div class="wahl">
+        <button class="wahl-karte" data-a="los" data-ziel="#/analog">
+          <span class="w-titel">Analog</span>
+          <span class="w-text">Das Handy liest den Hinweis vor und deckt die Lösung auf. Eure Zeitleiste legt ihr selbst auf den Tisch, mit Zetteln oder gedruckten Karten.</span>
+        </button>
+        <button class="wahl-karte" data-a="los" data-ziel="#/digital">
+          <span class="w-titel">Digital</span>
+          <span class="w-text">Das Handy geht reihum und führt für alle ein Bücherregal, zählt Tokens und Einsprüche.</span>
+        </button>
+      </div>
+
+      <details class="regeln">
+        <summary>So wird gespielt</summary>
+        <ol>
+          <li>Alle starten mit einem aufgedeckten Buch und ${START_TOKENS} Tokens.</li>
+          <li>Wer dran ist, zieht eine Karte. Das Handy liest den Hinweis vor, alle raten, welches Buch gemeint ist.</li>
+          <li>Ordne das Buch nach seinem Erscheinungsjahr in deine Reihe ein. Bei gleichem Jahr passt links und rechts.</li>
+          <li>Einspruch: Die anderen können 1 Token setzen und eine andere Stelle wählen. Liegst du falsch und sie richtig, bekommen sie das Buch.</li>
+          <li>Aufdecken: Richtig eingeordnet, bleibt das Buch liegen. Falsch, fliegt es raus.</li>
+          <li>Titel und Autor richtig genannt? Dafür gibt es 1 Token, höchstens ${MAX_TOKENS}.</li>
+          <li>1 Token: Karte überspringen. 3 Tokens: Karte kaufen, sie wird ohne Raten richtig einsortiert.</li>
+          <li>Wer zuerst zehn Bücher in seiner Reihe hat, gewinnt.</li>
+        </ol>
+        <p class="leise">Es zählt das Jahr der Erstveröffentlichung im Original, nicht das der deutschen Übersetzung.</p>
+      </details>
+      <p class="fuss">Lieber mit echten Karten? <a href="drucken.html">QR-Karten ausdrucken</a></p>
+    </main>`;
+  }
+
+  // ───────── Ansicht: Version wählen ─────────
+  function renderVersionen(art) {
+    const titel = art === "analog" ? "Analog spielen" : "Digital spielen";
+    const unter = art === "analog"
+      ? "Wählt eine Version. Das Handy mischt den Stapel und liest Karte für Karte vor."
+      : "Wählt eine Version. Danach tragt ihr eure Namen ein.";
+    return `<main class="seite">
+      ${zurueckLink("#/", "Start")}
+      <h2 style="font-size:var(--s3)">${titel}</h2>
+      <p class="leise" style="margin-top:.4rem">${unter}</p>
+      <div class="versionen">
+        ${EDITIONEN.map((e, i) => {
+          const info = editionInfo(e.id);
+          const weiter = art === "analog" && A && A.ed === e.id && A.aktuell;
+          return `<button class="version${i === 0 ? " gross" : ""}" style="--c:${e.farbe}" data-a="version" data-art="${art}" data-ed="${e.id}">
+            <span class="v-name">${esc(e.name).replace(/(\S+-\S+)/g, '<span class="nw">$1</span>')}</span>
+            <span class="v-text">${esc(e.text)}</span>
+            <span class="v-zahl">${info.anzahl} Karten, ${info.von} bis ${info.bis}</span>
+            ${weiter ? `<span class="v-weiter">Angefangen, bei Karte ${A.nr}</span>` : ""}
+          </button>`;
+        }).join("")}
+      </div>
+    </main>`;
+  }
+
+  function versionKopf(ed) {
+    const e = edition(ed), info = editionInfo(ed);
+    return `<div class="version-kopf"><span class="version-mini" style="--c:${e.farbe}" aria-hidden="true"></span>
+      <div><h2>${esc(e.name)}</h2><p class="leise klein">${info.anzahl} Karten, ${info.von} bis ${info.bis}</p></div></div>`;
+  }
+
+  // ───────── Ansicht: Analog ─────────
+  function renderAnalog(ed) {
+    if (!A || A.ed !== ed) { analogNeu(ed); ui.vorlesenDanach = false; }
+    const kopf = `${zurueckLink("#/analog", "Versionen")}${versionKopf(ed)}`;
+    const regeln = `<details class="regeln">
+        <summary>So spielt ihr analog</summary>
+        <ol>
+          <li>Zu Beginn deckt ihr für jede Person eine Karte auf. Jahr und Titel kommen auf einen Zettel, das ist der Anfang der eigenen Zeitleiste.</li>
+          <li>Wer dran ist, hört den Hinweis und zeigt, an welche Stelle der eigenen Zeitleiste das Buch gehört.</li>
+          <li>Die anderen können für 1 Token (Münze, Chip) Einspruch erheben und eine andere Stelle nennen.</li>
+          <li>Aufdecken. Wer richtig liegt, legt einen neuen Zettel mit Jahr und Titel an die Stelle.</li>
+          <li>Wer zuerst zehn Bücher in der Reihe hat, gewinnt.</li>
+        </ol>
+      </details>
+      <p class="fuss"><a href="drucken.html#${esc(ed)}">Karten dieser Version ausdrucken</a></p>`;
+
+    if (!A.aktuell) {
+      return `<main class="seite">${kopf}
+        <div class="fertig"><h3>Alle Karten gespielt</h3>
+        <p class="leise" style="margin-top:.4rem">Ihr habt den ganzen Stapel durch. Mischt neu oder wählt eine andere Version.</p></div>
+        ${regeln}</main>
+        ${aktionsleiste(`<button class="knopf" data-a="mischen">Neu mischen</button>`)}`;
+    }
+
+    const book = BY_ID.get(A.aktuell);
+    const gesamt = editionPool(ed).length;
+    const karte = A.offen
+      ? loesungKarteHTML(book, `Karte ${A.nr}`, !ui.analogAnimiert)
+      : `<article class="karteikarte" aria-label="Aktuelle Karte">
+          <div class="karte-kopf"><span class="kat">${esc(katName(book.kat))}</span><span>Karte ${A.nr}</span></div>
+          ${hinweisInhalt(book, false)}
+        </article>`;
+    ui.analogAnimiert = A.offen;
+
+    return `<main class="seite">
+      ${kopf}
+      <div class="zaehler"><strong>Karte ${A.nr} von ${gesamt}</strong><button class="textknopf" data-a="mischen">Neu mischen</button></div>
+      ${karte}
+      <div class="unter-karte">
+        ${A.offen ? vorleseKnopfHTML("loesung", "Lösung vorlesen") : vorleseKnopfHTML("hinweis", "Vorlesen", 'data-gross="1"')}
+      </div>
+      <div class="einstellungen">${tonEinstellungen()}</div>
+      ${regeln}
+    </main>
+    ${aktionsleiste(A.offen
+      ? `<button class="knopf" data-a="naechste">Nächste Karte</button>`
+      : `<button class="knopf" data-a="aufdecken">Aufdecken</button>`)}`;
+  }
+
+  // ───────── Ansicht: Digital einrichten ─────────
+  function renderEinrichten(ed) {
+    const laufend = S && S.phase !== "ende";
+    return `<main class="seite">
+      ${zurueckLink("#/digital", "Versionen")}
+      ${versionKopf(ed)}
 
       <section class="feld">
         <h3>Wer spielt mit?</h3>
@@ -294,18 +494,10 @@
       </section>
 
       <section class="feld">
-        <h3>Welche Bücher?</h3>
-        <div class="chips">
-          ${KATS.map((k) => `<button class="chip" data-a="kat" data-k="${k}" aria-pressed="${setup.kats.includes(k)}">${esc(katName(k))}<span class="anz">${BOOKS.filter((b) => b.kat === k).length}</span></button>`).join("")}
-        </div>
-        <p class="leise klein" style="margin-top:.5rem">${pool.length} Bücher im Stapel, von ${pool.length ? Math.min(...pool.map((b) => b.jahr)) : "–"} bis ${pool.length ? Math.max(...pool.map((b) => b.jahr)) : "–"}.</p>
-      </section>
-
-      <section class="feld">
         <h3>Wie wird geraten?</h3>
         <div class="modus">
           <label><input type="radio" name="modus" value="hinweis" ${setup.modus === "hinweis" ? "checked" : ""}>
-            <span>Hinweis vorlesen<small>Ihr seht nur eine kurze Inhaltsbeschreibung. Wer Titel und Autor errät, bekommt einen Token.</small></span></label>
+            <span>Hinweis anhören<small>Ihr hört nur eine kurze Inhaltsbeschreibung. Wer Titel und Autor errät, bekommt einen Token.</small></span></label>
           <label><input type="radio" name="modus" value="leicht" ${setup.modus === "leicht" ? "checked" : ""}>
             <span>Titel zeigen<small>Titel und Autor sind sichtbar, nur das Jahr ist geheim.</small></span></label>
         </div>
@@ -320,33 +512,20 @@
         </div>
       </section>
 
-      <section class="feld">
+      <section class="feld" style="display:grid;gap:.75rem">
+        <h3>Ton und Anzeige</h3>
+        ${tonEinstellungen()}
         <label class="schalter"><input type="checkbox" name="cover" ${setup.cover ? "checked" : ""}>
           <span>Echte Cover beim Auflösen laden <span class="leise klein">(von Open Library)</span></span></label>
       </section>
 
       ${ui.fehler ? `<p class="fehler" role="alert">${esc(ui.fehler)}</p>` : ""}
-
-      <details class="regeln">
-        <summary>So wird gespielt</summary>
-        <ol>
-          <li>Alle starten mit einem aufgedeckten Buch im Regal und ${START_TOKENS} Tokens.</li>
-          <li>Wer dran ist, zieht eine Karte. Lest den Hinweis laut vor und ratet, welches Buch gemeint ist.</li>
-          <li>Tippe auf die Lücke in deinem Regal, an die das Buch nach seinem Erscheinungsjahr gehört. Bei gleichem Jahr passt links und rechts.</li>
-          <li>Einspruch: Die anderen können 1 Token setzen und eine andere Lücke wählen. Liegst du falsch und sie richtig, wandert das Buch in ihr Regal.</li>
-          <li>Auflösen: Richtig eingeordnet, bleibt das Buch stehen. Falsch, fliegt es raus.</li>
-          <li>Titel und Autor richtig genannt? Dafür gibt es 1 Token, höchstens ${MAX_TOKENS}.</li>
-          <li>Tokens einsetzen: 1 Token, um eine Karte zu überspringen, 3 Tokens, um sie zu kaufen. Gekaufte Bücher werden automatisch richtig einsortiert.</li>
-          <li>Wer zuerst die vereinbarte Zahl Bücher im Regal hat, gewinnt.</li>
-        </ol>
-        <p class="leise">Es zählt das Jahr der Erstveröffentlichung im Original, nicht das der deutschen Übersetzung.</p>
-      </details>
-
-      <p class="fuss">Lieber mit echten Karten spielen? <a href="drucken.html">QR-Karten ausdrucken</a></p>
+      ${laufend ? `<p class="leise klein">Ein laufendes Spiel wird dabei überschrieben.</p>` : ""}
     </main>
-    ${aktionsleiste(`<button class="knopf" data-a="starten">${laufend ? "Neues Spiel starten" : "Spiel starten"}</button>`)}`;
+    ${aktionsleiste(`<button class="knopf" data-a="starten" data-ed="${esc(ed)}">Spiel starten</button>`)}`;
   }
 
+  // ───────── Ansicht: Digitales Spiel ─────────
   function punkteHTML() {
     return `<nav class="punkte" aria-label="Spielstand">
       ${S.spieler.map((p, i) => `<button class="spieler-chip${i === S.dran ? " aktiv" : ""}" data-a="regal" data-i="${i}" aria-label="Regal von ${esc(p.name)} ansehen">
@@ -354,30 +533,6 @@
         <span class="stand"><span>${p.regal.length}/${S.ziel}</span>${tokensHTML(p.tokens)}</span>
       </button>`).join("")}
     </nav>`;
-  }
-
-  function karteHTML(book) {
-    const kopf = `<div class="karte-kopf"><span class="kat">${esc(katName(book.kat))}</span><span>noch ${S.stapel.length} im Stapel</span></div>`;
-    const inhalt = S.modus === "leicht"
-      ? `<p class="hinweis-titel">${esc(book.titel)}</p><p class="hinweis-autor">${esc(book.autor)}</p>`
-      : `<p class="hinweis">${esc(book.hinweis)}</p>`;
-    return `<article class="karteikarte" aria-label="Aktuelle Karte">${kopf}${inhalt}</article>`;
-  }
-
-  function loesungHTML(book) {
-    const anim = S.animiert ? "" : " umdrehen";
-    return `<article class="karteikarte ohne-linien${anim}" aria-label="Auflösung">
-      <div class="karte-kopf"><span class="kat">${esc(katName(book.kat))}</span><span>Auflösung</span></div>
-      <div class="loesung">
-        ${coverHTML(book)}
-        <div>
-          <div class="titel">${esc(book.titel)}</div>
-          <div class="autor">${esc(book.autor)}</div>
-          <div class="jahr-gross">${book.jahr}</div>
-        </div>
-      </div>
-      ${book.notiz ? `<p class="notiz">${esc(book.notiz)}</p>` : ""}
-    </article>`;
   }
 
   function renderSpiel() {
@@ -394,11 +549,12 @@
     S.einsprueche.forEach((e) => belegt.push({ platz: e.platz, name: S.spieler[e.p].name, fremd: true }));
 
     let mitte = "", leiste = "", regalOpts, regalTitel;
+    const vorleser = vorleseKnopfHTML("hinweis", "Vorlesen");
 
     if (S.phase === "zug") {
-      mitte = `<div style="display:flex;gap:1rem;flex-wrap:wrap;margin-top:.5rem">
-        <button class="textknopf" data-a="ueberspringen" ${aktiv.tokens < 1 ? "disabled" : ""}>Karte überspringen (1 Token)</button>
-        <button class="textknopf" data-a="kaufen" ${aktiv.tokens < 3 ? "disabled" : ""}>Karte kaufen (3 Tokens)</button>
+      mitte = `<div class="unter-karte">${vorleser}
+        <button class="textknopf" data-a="ueberspringen" ${aktiv.tokens < 1 ? "disabled" : ""}>Überspringen (1 Token)</button>
+        <button class="textknopf" data-a="kaufen" ${aktiv.tokens < 3 ? "disabled" : ""}>Kaufen (3 Tokens)</button>
       </div>`;
       regalTitel = `Wohin gehört das Buch?`;
       regalOpts = { waehlbar: true, gewaehlt: S.platz, gewaehltName: aktiv.name };
@@ -407,11 +563,12 @@
       const moeglich = S.spieler.map((p, i) => ({ p, i }))
         .filter(({ p, i }) => i !== S.dran && p.tokens >= 1 && !S.einsprueche.some((e) => e.p === i));
       const freieLuecken = aktiv.regal.length + 1 - belegt.length;
-      mitte = `<section class="einspruch">
+      mitte = `<div class="unter-karte">${vorleser}</div>
+      <section class="einspruch">
         <h3>Einspruch?</h3>
         <p class="leise" style="margin-top:.35rem">Wer glaubt, dass das Buch woandershin gehört, setzt 1 Token und wählt eine andere Lücke. Liegt ${esc(aktiv.name)} falsch und du richtig, bekommst du das Buch.</p>
         ${moeglich.length && freieLuecken > 0
-          ? `<div class="wahl">${moeglich.map(({ p, i }) => `<button class="knopf zweit" data-a="einspruch" data-i="${i}">${esc(p.name)} erhebt Einspruch</button>`).join("")}</div>`
+          ? `<div style="display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.75rem">${moeglich.map(({ p, i }) => `<button class="knopf zweit" style="min-height:2.5rem;padding:.4rem .9rem" data-a="einspruch" data-i="${i}">${esc(p.name)} erhebt Einspruch</button>`).join("")}</div>`
           : `<p class="klein leise" style="margin:.5rem 0 0">Niemand sonst kann gerade Einspruch erheben.</p>`}
       </section>`;
       regalTitel = `Regal von ${esc(aktiv.name)}`;
@@ -432,7 +589,10 @@
         ${kopf}
         ${punkteHTML()}
         <h2 class="am-zug"><span>${esc(aktiv.name)}</span> ist dran</h2>
-        ${karteHTML(book)}
+        <article class="karteikarte" aria-label="Aktuelle Karte">
+          <div class="karte-kopf"><span class="kat">${esc(katName(book.kat))}</span><span>noch ${S.stapel.length} im Stapel</span></div>
+          ${hinweisInhalt(book, S.modus === "leicht")}
+        </article>
         ${mitte}
         <div class="regal-titel"><h3>${regalTitel}</h3><span class="leise klein">${aktiv.regal.length} von ${S.ziel}</span></div>
         ${regalHTML(aktiv.regal, regalOpts)}
@@ -466,7 +626,8 @@
     const html = `<main class="seite">
         ${kopf}
         ${punkteHTML()}
-        ${loesungHTML(book)}
+        ${loesungKarteHTML(book, "Auflösung", !S.animiert)}
+        <div class="unter-karte">${vorleseKnopfHTML("loesung", "Lösung vorlesen")}</div>
         <div class="ergebnis${klasse}" role="status">${meldung}</div>
         ${bonusMoeglich ? `<label class="bonus"><input type="checkbox" data-a="bonus" ${S.bonus ? "checked" : ""}>
           <span>${esc(aktiv.name)} hat Titel und Autor erraten <span class="leise">${S.bonus === "voll" ? "(Tokens schon voll)" : "(+1 Token)"}</span></span></label>` : ""}
@@ -482,47 +643,63 @@
   function renderEnde() {
     const s = S.sieger != null ? S.sieger : fuehrende();
     const sieger = S.spieler[s];
-    const rang = S.spieler.map((p, i) => ({ p, i })).sort((a, b) => b.p.regal.length - a.p.regal.length || b.p.tokens - a.p.tokens);
+    const rang = S.spieler.slice().sort((a, b) => b.regal.length - a.regal.length || b.tokens - a.tokens);
     return `<main class="seite sieg">
       <span class="logo logo-klein">Bookster</span>
       <p class="krone">${esc(sieger.name)} gewinnt.</p>
       <p class="leise">Mit ${sieger.regal.length} Büchern von ${jahrVon(sieger.regal[0])} bis ${jahrVon(sieger.regal[sieger.regal.length - 1])}.</p>
       ${regalHTML(sieger.regal)}
       <ol class="rangliste">
-        ${rang.map(({ p }) => `<li><span>${esc(p.name)}</span><span>${p.regal.length} Bücher</span></li>`).join("")}
+        ${rang.map((p) => `<li><span>${esc(p.name)}</span><span>${p.regal.length} Bücher</span></li>`).join("")}
       </ol>
       <div style="display:grid;gap:.5rem">
         <button class="knopf" data-a="nochmal">Nochmal mit denselben Leuten</button>
         <button class="knopf zweit" data-a="einrichten">Neues Spiel einrichten</button>
+        <button class="knopf zweit" data-a="los" data-ziel="#/">Zur Startseite</button>
       </div>
     </main>`;
   }
 
   function renderBlatt() {
-    if (!ui.blatt) return "";
+    if (!ui.blatt || !S) return "";
     let innen = "";
-    if (ui.blatt.typ === "regal" && S) {
+    if (ui.blatt.typ === "regal") {
       const p = S.spieler[ui.blatt.i];
       innen = `<div class="blatt-kopf"><h2>Regal von ${esc(p.name)}</h2><button class="knopf zweit" data-a="zu" style="min-height:2.5rem">Schließen</button></div>
         <p class="leise">${p.regal.length} von ${S.ziel} Büchern, ${p.tokens} ${p.tokens === 1 ? "Token" : "Tokens"}.</p>
         ${regalHTML(p.regal)}`;
     } else if (ui.blatt.typ === "menue") {
       innen = `<div class="blatt-kopf"><h2>Menü</h2><button class="knopf zweit" data-a="zu" style="min-height:2.5rem">Schließen</button></div>
+        <div style="display:grid;gap:.75rem;margin-bottom:1.25rem">${tonEinstellungen()}</div>
         <div class="menue">
-          <a class="knopf zweit" href="drucken.html">QR-Karten ausdrucken</a>
           <button class="knopf zweit" data-a="beenden">${ui.beendenSicher ? "Wirklich beenden? Nochmal tippen" : "Spiel beenden"}</button>
         </div>
-        <details class="regeln"><summary>So wird gespielt</summary>
-          <p>Lies den Hinweis vor, ratet das Buch und ordne es nach Erscheinungsjahr in dein Regal. Andere können für 1 Token Einspruch erheben. Titel und Autor erraten bringt 1 Token, überspringen kostet 1, kaufen kostet 3. Wer zuerst ${S ? S.ziel : setup.ziel} Bücher hat, gewinnt.</p>
+        <details class="regeln"><summary>Kurzregeln</summary>
+          <p>Hinweis anhören, Buch raten und nach Erscheinungsjahr ins Regal einordnen. Andere können für 1 Token Einspruch erheben. Titel und Autor erraten bringt 1 Token, Überspringen kostet 1, Kaufen 3. Wer zuerst ${S.ziel} Bücher hat, gewinnt.</p>
         </details>`;
     }
     return `<div class="blatt-hintergrund" data-a="zu"><div class="blatt" role="dialog" aria-modal="true">${innen}</div></div>`;
   }
 
+  // ───────── Rendern ─────────
   function render() {
+    const r = route();
+    const ed = EDITIONEN.some((e) => e.id === r.b) ? r.b : null;
+    let html;
+    if (r.a === "analog" && ed) html = renderAnalog(ed);
+    else if (r.a === "analog") html = renderVersionen("analog");
+    else if (r.a === "digital" && ed) html = renderEinrichten(ed);
+    else if (r.a === "digital") html = renderVersionen("digital");
+    else if (r.a === "spiel" && S) html = renderSpiel() + renderBlatt();
+    else html = renderStart();
+
     const fokusName = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.name : undefined;
-    app.innerHTML = (ui.ansicht === "spiel" && S ? renderSpiel() : renderStart()) + renderBlatt();
-    if (S && S.phase === "aufloesung") ladeCover(app, S.cover);
+    app.innerHTML = html;
+    app.querySelectorAll(".vorlese-knopf[data-gross]").forEach((b) => b.classList.add("gross"));
+
+    if ((r.a === "spiel" && S && S.phase === "aufloesung") || (r.a === "analog" && A && A.offen)) {
+      ladeCover(app, r.a === "spiel" ? S.cover : setup.cover);
+    }
     if (fokusLetzterName) {
       const inputs = app.querySelectorAll("[data-name]");
       if (inputs.length) inputs[inputs.length - 1].focus();
@@ -537,7 +714,7 @@
   }
 
   // Für Tests im Browser
-  window.__bookster = { passt, richtigerPlatz, get S() { return S; } };
+  window.__bookster = { passt, richtigerPlatz, get S() { return S; }, get A() { return A; } };
 
   render();
 })();
